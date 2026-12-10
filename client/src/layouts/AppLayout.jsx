@@ -14,17 +14,37 @@ import {
   Wifi,
   WifiOff,
   Menu,
-  X
+  X,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSocket } from '../context/SocketContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 import { Avatar } from '../components/Avatar.jsx';
+import { api } from '../services/api.js';
+import { formatDate, getErrorMessage } from '../utils/formatters.js';
 
 export function AppLayout({ children }) {
-  const { user, logout } = useAuth();
+  const { user, logout, updateUserState } = useAuth();
   const { connected } = useSocket();
+  const toast = useToast();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [acknowledgingWarnings, setAcknowledgingWarnings] = useState(false);
+
+  const handleAcknowledgeWarnings = async () => {
+    setAcknowledgingWarnings(true);
+    try {
+      const { data } = await api.post('/profile/me/warnings/acknowledge');
+      if (data?.data?.user) {
+        updateUserState(data.data.user);
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setAcknowledgingWarnings(false);
+    }
+  };
 
   const handleLogout = async () => {
     setMobileMenuOpen(false);
@@ -195,6 +215,46 @@ export function AppLayout({ children }) {
 
       {/* Page Body */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-7 pb-24 md:pb-10">
+        {user?.unreadWarnings?.length > 0 && (
+          <div
+            role="alert"
+            className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:p-5 shadow-sm"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <p className="text-sm font-extrabold text-amber-950">
+                    Official Moderation Warning — Strike {user.warningCount} of{' '}
+                    {user.maxWarningsBeforeBan || 3}
+                  </p>
+                  <ul className="space-y-1 text-xs text-amber-900">
+                    {user.unreadWarnings.map((w, idx) => (
+                      <li key={`${w.reportId || idx}-${w.issuedAt}`} className="leading-relaxed">
+                        <span className="font-bold">[{w.reason}]</span> {w.message}{' '}
+                        {w.issuedAt ? (
+                          <span className="text-amber-700">({formatDate(w.issuedAt)})</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[11px] font-semibold text-rose-700">
+                    Reaching {user.maxWarningsBeforeBan || 3} warnings automatically suspends your
+                    account.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={acknowledgingWarnings}
+                onClick={handleAcknowledgeWarnings}
+                className="shrink-0 self-start px-3.5 py-2 rounded-xl bg-amber-900 text-white text-xs font-bold hover:bg-amber-950 disabled:opacity-60 transition"
+              >
+                {acknowledgingWarnings ? 'Dismissing...' : 'I Understand, Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
         {children}
       </main>
 

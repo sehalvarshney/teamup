@@ -23,6 +23,40 @@ const userSkillSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const userWarningSchema = new mongoose.Schema(
+  {
+    reportId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Report'
+    },
+    reason: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 120
+    },
+    message: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: ''
+    },
+    issuedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    issuedAt: {
+      type: Date,
+      default: Date.now
+    },
+    acknowledged: {
+      type: Boolean,
+      default: false
+    }
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -84,6 +118,15 @@ const userSchema = new mongoose.Schema(
     banReason: {
       type: String,
       default: ''
+    },
+    warningCount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    warnings: {
+      type: [userWarningSchema],
+      default: []
     },
     tokenVersion: {
       type: Number,

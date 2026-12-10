@@ -49,3 +49,5 @@ export const REPORT_REASONS = [
 ];
 
 export const DAILY_SWIPE_LIMIT = 100;
+
+export const MAX_WARNINGS_BEFORE_BAN = 3;

@@ -135,3 +135,19 @@ export const getPublicProfile = asyncHandler(async (req, res) => {
     'User profile fetched'
   );
 });
+
+export const acknowledgeWarnings = asyncHandler(async (req, res) => {
+  const updated = await User.findByIdAndUpdate(
+    req.user._id,
+    { $set: { 'warnings.$[].acknowledged': true } },
+    { new: true }
+  );
+
+  return sendSuccess(
+    res,
+    {
+      user: sanitizeUser(updated, { includeContactLinks: true, includeAuthMeta: true })
+    },
+    'Warnings acknowledged'
+  );
+});

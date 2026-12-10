@@ -6,11 +6,12 @@ import { Report } from '../models/Report.js';
 import { Skill } from '../models/Skill.js';
 import { Team } from '../models/Team.js';
 import { User } from '../models/User.js';
+import { emitToUser } from '../realtime/ioRegistry.js';
 import { invalidateUserDecks } from '../services/deckCache.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { USER_ROLES } from '../utils/constants.js';
+import { MAX_WARNINGS_BEFORE_BAN, USER_ROLES } from '../utils/constants.js';
 import { escapeRegex } from '../utils/regex.js';
 
 export const banUserSchema = z.object({
@@ -93,7 +94,7 @@ export const listAdminUsers = asyncHandler(async (req, res) => {
 
   const [users, total] = await Promise.all([
     User.find(query)
-      .select('name username email role organiserStatus isBanned banReason college city createdAt')
+      .select('name username email role organiserStatus isBanned banReason warningCount college city createdAt')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(safeLimit)
@@ -129,6 +130,9 @@ export const banOrUnbanUser = asyncHandler(async (req, res) => {
   await user.save();
 
   invalidateUserDecks(user._id);
+  if (user.isBanned) {
+    emitToUser(user._id, 'account:banned', { reason: user.banReason });
+  }
 
   return sendSuccess(
     res,
@@ -184,7 +188,7 @@ export const listAdminReports = asyncHandler(async (req, res) => {
 
   const reports = await Report.find(query)
     .populate('reporterId', 'name username email')
-    .populate('reportedUserId', 'name username email isBanned banReason role')
+    .populate('reportedUserId', 'name username email isBanned banReason role warningCount')
     .populate('reviewedBy', 'name username')
     .sort({ status: 1, createdAt: -1 })
     .limit(100)
@@ -204,13 +208,60 @@ export const reviewReport = asyncHandler(async (req, res) => {
     throw new AppError(404, 'REPORT_NOT_FOUND', 'Report not found');
   }
 
+  const previousAction = report.actionTaken;
   report.status = req.body.status;
   report.actionTaken = req.body.actionTaken;
   report.resolutionNotes = req.body.resolutionNotes || '';
   report.reviewedBy = req.user._id;
-  await report.save();
 
-  if (req.body.actionTaken === 'BANNED') {
+  let autoBanned = false;
+
+  if (req.body.actionTaken === 'WARNING' && previousAction !== 'WARNING') {
+    const targetUser = await User.findById(report.reportedUserId);
+    if (targetUser && targetUser.role !== 'ADMIN') {
+      const warningMessage =
+        req.body.resolutionNotes?.trim() ||
+        `Official warning issued for reported behavior (${report.reason}). Reaching ${MAX_WARNINGS_BEFORE_BAN} warnings results in automatic suspension.`;
+
+      targetUser.warningCount = (targetUser.warningCount || 0) + 1;
+      targetUser.warnings.push({
+        reportId: report._id,
+        reason: report.reason,
+        message: warningMessage,
+        issuedBy: req.user._id,
+        issuedAt: new Date(),
+        acknowledged: false
+      });
+
+      if (targetUser.warningCount >= MAX_WARNINGS_BEFORE_BAN) {
+        autoBanned = true;
+        targetUser.isBanned = true;
+        targetUser.banReason = `Automatically suspended after ${targetUser.warningCount} community warnings (latest: ${report.reason})`;
+        targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
+        report.actionTaken = 'BANNED';
+        report.resolutionNotes = `${report.resolutionNotes ? `${report.resolutionNotes} · ` : ''}Auto-banned on warning ${targetUser.warningCount}/${MAX_WARNINGS_BEFORE_BAN}`;
+        await targetUser.save();
+        invalidateUserDecks(targetUser._id);
+        emitToUser(targetUser._id, 'notify', {
+          type: 'ACCOUNT_BANNED',
+          title: 'Account Suspended',
+          body: targetUser.banReason,
+          warningCount: targetUser.warningCount
+        });
+        emitToUser(targetUser._id, 'account:banned', { reason: targetUser.banReason });
+      } else {
+        await targetUser.save();
+        emitToUser(targetUser._id, 'notify', {
+          type: 'MODERATION_WARNING',
+          title: `Community Warning (${targetUser.warningCount}/${MAX_WARNINGS_BEFORE_BAN})`,
+          body: `Reason: ${report.reason}. ${warningMessage}`,
+          warningCount: targetUser.warningCount,
+          maxWarnings: MAX_WARNINGS_BEFORE_BAN,
+          reason: report.reason
+        });
+      }
+    }
+  } else if (req.body.actionTaken === 'BANNED') {
     const targetUser = await User.findById(report.reportedUserId);
     if (targetUser && targetUser.role !== 'ADMIN') {
       targetUser.isBanned = true;
@@ -218,12 +269,19 @@ export const reviewReport = asyncHandler(async (req, res) => {
       targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
       await targetUser.save();
       invalidateUserDecks(targetUser._id);
+      emitToUser(targetUser._id, 'account:banned', { reason: targetUser.banReason });
     }
   }
 
+  await report.save();
+
   await report.populate('reporterId', 'name username email');
-  await report.populate('reportedUserId', 'name username email isBanned banReason role');
+  await report.populate('reportedUserId', 'name username email isBanned banReason role warningCount');
   await report.populate('reviewedBy', 'name username');
 
-  return sendSuccess(res, { report }, 'Report updated');
+  return sendSuccess(
+    res,
+    { report, autoBanned },
+    autoBanned ? '3rd warning issued — user automatically banned' : 'Report updated'
+  );
 });

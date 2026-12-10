@@ -11,6 +11,7 @@ export function AdminReportsPage() {
   const toast = useToast();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [notesByReport, setNotesByReport] = useState({});
 
   const loadReports = async () => {
     setLoading(true);
@@ -30,12 +31,19 @@ export function AdminReportsPage() {
 
   const handleAction = async (reportId, status, actionTaken) => {
     try {
-      await api.patch(`/admin/reports/${reportId}`, {
+      const customNote = notesByReport[reportId]?.trim();
+      const { data } = await api.patch(`/admin/reports/${reportId}`, {
         status,
         actionTaken,
-        resolutionNotes: `Handled by admin (${actionTaken})`
+        resolutionNotes: customNote || `Handled by admin (${actionTaken})`
       });
-      toast.success(`Report marked ${status}${actionTaken === 'BANNED' ? ' and user banned' : ''}`);
+      if (data?.data?.autoBanned) {
+        toast.success('3rd warning reached — user automatically banned');
+      } else if (actionTaken === 'WARNING') {
+        toast.success('Warning sent to user');
+      } else {
+        toast.success(`Report marked ${status}${actionTaken === 'BANNED' ? ' and user banned' : ''}`);
+      }
       loadReports();
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -98,6 +106,12 @@ export function AdminReportsPage() {
                   <p>
                     <strong>Reported User:</strong> {rep.reportedUserId?.name} (
                     {rep.reportedUserId?.email}){' '}
+                    {rep.reportedUserId?.warningCount > 0 && !rep.reportedUserId?.isBanned && (
+                      <span className="inline-block ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                        {rep.reportedUserId.warningCount}/3 warnings
+                        {rep.reportedUserId.warningCount === 2 ? ' · next auto-bans' : ''}
+                      </span>
+                    )}{' '}
                     {rep.reportedUserId?.isBanned && (
                       <span className="text-xs font-bold text-rose-600">[BANNED]</span>
                     )}
@@ -113,28 +127,40 @@ export function AdminReportsPage() {
                 </div>
 
                 {rep.status === 'OPEN' ? (
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAction(rep._id, 'RESOLVED', 'WARNING')}
-                      className="px-3.5 py-2 rounded-xl bg-indigoBrand text-white text-xs font-bold"
-                    >
-                      Resolve (Warning)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAction(rep._id, 'RESOLVED', 'BANNED')}
-                      className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold"
-                    >
-                      Ban Reported User
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAction(rep._id, 'DISMISSED', 'NONE')}
-                      className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold"
-                    >
-                      Dismiss
-                    </button>
+                  <div className="space-y-2.5 pt-2">
+                    <input
+                      type="text"
+                      value={notesByReport[rep._id] || ''}
+                      onChange={(e) =>
+                        setNotesByReport((prev) => ({ ...prev, [rep._id]: e.target.value }))
+                      }
+                      placeholder="Optional note / warning message for the reported user..."
+                      maxLength={300}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigoBrand"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleAction(rep._id, 'RESOLVED', 'WARNING')}
+                        className="px-3.5 py-2 rounded-xl bg-indigoBrand text-white text-xs font-bold"
+                      >
+                        Resolve (Warning)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAction(rep._id, 'RESOLVED', 'BANNED')}
+                        className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold"
+                      >
+                        Ban Reported User
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAction(rep._id, 'DISMISSED', 'NONE')}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <p className="text-xs text-slate-500 pt-1">

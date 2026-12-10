@@ -230,9 +230,18 @@ export function AdminDashboardPage() {
                       </td>
                       <td className="py-2.5 pr-3">
                         {u.isBanned ? (
-                          <span className="text-rose-600 font-bold">BANNED</span>
+                          <span className="text-rose-600 font-bold">
+                            BANNED{u.warningCount > 0 ? ` (${u.warningCount} warnings)` : ''}
+                          </span>
                         ) : (
-                          <span className="text-emerald-600 font-semibold">Active</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-emerald-600 font-semibold">Active</span>
+                            {u.warningCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                {u.warningCount}/3 warnings
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="py-2.5 text-right space-x-2">

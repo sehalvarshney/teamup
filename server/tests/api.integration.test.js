@@ -375,4 +375,110 @@ describe('TeamUp API Integration Tests', () => {
     expect(health.status).toBe(200);
     expect(health.body.data.dataMode).toBe(cfg.body.data.dataMode);
   });
+
+  it('tracks moderation warnings, supports acknowledgement, hides warnings on public profiles, and auto-bans on 3rd warning', async () => {
+    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    await User.create({
+      name: 'Mod Admin',
+      username: 'mod-admin',
+      email: 'modadmin@test.dev',
+      passwordHash,
+      role: 'ADMIN'
+    });
+
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'modadmin@test.dev',
+      password: 'AdminPass123!'
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.data.token;
+
+    const reporter = await registerBuilder('Reporter One', 'reporter1@test.dev');
+    const offender = await registerBuilder('Offender User', 'offender@test.dev');
+
+    const createReport = (reason, details) =>
+      request(app)
+        .post('/api/v1/reports')
+        .set('Authorization', `Bearer ${reporter.token}`)
+        .send({ reportedUserId: offender.user._id, reason, details });
+
+    const r1 = await createReport('SPAM', 'First spam offense');
+    const r2 = await createReport('HARASSMENT', 'Second offense');
+    const r3 = await createReport('SCAM', 'Third offense');
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+    expect(r3.status).toBe(201);
+
+    // Warning #1
+    const w1 = await request(app)
+      .patch(`/api/v1/admin/reports/${r1.body.data.report._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'RESOLVED',
+        actionTaken: 'WARNING',
+        resolutionNotes: 'Please stop spamming builders'
+      });
+    expect(w1.status).toBe(200);
+    expect(w1.body.data.autoBanned).toBe(false);
+    expect(w1.body.data.report.actionTaken).toBe('WARNING');
+
+    const me1 = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${offender.token}`);
+    expect(me1.status).toBe(200);
+    expect(me1.body.data.user.warningCount).toBe(1);
+    expect(me1.body.data.user.unreadWarnings).toHaveLength(1);
+    expect(me1.body.data.user.unreadWarnings[0].reason).toBe('SPAM');
+    expect(me1.body.data.user.isBanned).toBe(false);
+
+    // Public profile must not expose warnings or warningCount
+    const pub = await request(app)
+      .get(`/api/v1/users/${offender.user._id}`)
+      .set('Authorization', `Bearer ${reporter.token}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.data.user.warningCount).toBeUndefined();
+    expect(pub.body.data.user.unreadWarnings).toBeUndefined();
+
+    // Acknowledge warning
+    const ack = await request(app)
+      .post('/api/v1/profile/me/warnings/acknowledge')
+      .set('Authorization', `Bearer ${offender.token}`);
+    expect(ack.status).toBe(200);
+    expect(ack.body.data.user.warningCount).toBe(1);
+    expect(ack.body.data.user.unreadWarnings).toHaveLength(0);
+
+    // Warning #2
+    const w2 = await request(app)
+      .patch(`/api/v1/admin/reports/${r2.body.data.report._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'RESOLVED', actionTaken: 'WARNING' });
+    expect(w2.status).toBe(200);
+    expect(w2.body.data.autoBanned).toBe(false);
+
+    const me2 = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${offender.token}`);
+    expect(me2.status).toBe(200);
+    expect(me2.body.data.user.warningCount).toBe(2);
+    expect(me2.body.data.user.isBanned).toBe(false);
+
+    // Warning #3 triggers auto-ban
+    const w3 = await request(app)
+      .patch(`/api/v1/admin/reports/${r3.body.data.report._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'RESOLVED', actionTaken: 'WARNING' });
+    expect(w3.status).toBe(200);
+    expect(w3.body.data.autoBanned).toBe(true);
+    expect(w3.body.data.report.actionTaken).toBe('BANNED');
+
+    const offenderDb = await User.findById(offender.user._id).lean();
+    expect(offenderDb.warningCount).toBe(3);
+    expect(offenderDb.isBanned).toBe(true);
+
+    // Existing JWT is revoked/rejected
+    const meAfterBan = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${offender.token}`);
+    expect([401, 403]).toContain(meAfterBan.status);
+  });
 });
