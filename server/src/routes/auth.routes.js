@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { getMe, login, logout, register } from '../controllers/auth.controller.js';
 import {
+  exchangeOAuthSchema,
+  exchangeOAuthSession,
   githubCallback,
   googleCallback,
   startGithubAuth,
@@ -23,5 +25,6 @@ router.get('/google', authLimiter, startGoogleAuth);
 router.get('/google/callback', authLimiter, googleCallback);
 router.get('/github', authLimiter, startGithubAuth);
 router.get('/github/callback', authLimiter, githubCallback);
+router.post('/oauth/exchange', authLimiter, validate({ body: exchangeOAuthSchema }), exchangeOAuthSession);
 
 export default router;

@@ -1,18 +1,30 @@
-import { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 export function OAuthCallbackPage() {
-  const { refreshUser } = useAuth();
+  const { exchangeOAuthCode, refreshUser } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const startedRef = useRef(false);
 
   useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+
     let active = true;
+    const code = searchParams.get('code');
 
     async function completeAuth() {
-      const user = await refreshUser();
+      let user = null;
+      try {
+        user = code ? await exchangeOAuthCode(code) : await refreshUser();
+      } catch {
+        user = null;
+      }
+
       if (!active) return;
 
       if (!user) {
@@ -36,7 +48,7 @@ export function OAuthCallbackPage() {
     return () => {
       active = false;
     };
-  }, [refreshUser, navigate, toast]);
+  }, [exchangeOAuthCode, refreshUser, searchParams, navigate, toast]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-surface px-4">

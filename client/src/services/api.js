@@ -1,12 +1,32 @@
 import axios from 'axios';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
+const SESSION_KEY = 'teamup_session_token';
 
-// In-memory bearer token fallback when cookies are cross-site in production
-let memoryToken = null;
+function readSessionToken() {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+// In-memory + tab-scoped sessionStorage token fallback for cross-site deployments (e.g. Render)
+let memoryToken = readSessionToken();
 
 export function setAuthToken(token) {
   memoryToken = token || null;
+  try {
+    if (typeof window !== 'undefined') {
+      if (memoryToken) {
+        window.sessionStorage.setItem(SESSION_KEY, memoryToken);
+      } else {
+        window.sessionStorage.removeItem(SESSION_KEY);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getAuthToken() {

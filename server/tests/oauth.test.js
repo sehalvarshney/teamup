@@ -15,6 +15,7 @@ import app from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { User } from '../src/models/User.js';
 import { findOrCreateOAuthUser } from '../src/services/oauth.service.js';
+import { createOAuthExchangeCode } from '../src/controllers/oauth.controller.js';
 
 const TEST_URI = 'mongodb://127.0.0.1:27017/teamup_test';
 
@@ -139,5 +140,26 @@ describe('Google & GitHub OAuth 2.0 Authentication', () => {
     const badCallback = await request(app).get('/api/v1/auth/google/callback?code=abc&state=tampered');
     expect(badCallback.status).toBe(302);
     expect(badCallback.headers.location).toContain('oauth_error=invalid_state');
+  });
+
+  it('exchanges a single-use OAuth code for JWT and rejects replay attempts', async () => {
+    const { user } = await findOrCreateOAuthUser({
+      provider: 'google',
+      providerId: 'google-exchange-1',
+      email: 'exchange@oauth.dev',
+      name: 'Exchange User'
+    });
+
+    const code = createOAuthExchangeCode(user._id);
+
+    const ok = await request(app).post('/api/v1/auth/oauth/exchange').send({ code });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.token).toBeTruthy();
+    expect(ok.body.data.user.email).toBe('exchange@oauth.dev');
+
+    // Replaying the same single-use code must fail
+    const replay = await request(app).post('/api/v1/auth/oauth/exchange').send({ code });
+    expect(replay.status).toBe(401);
+    expect(replay.body.error.code).toBe('OAUTH_CODE_INVALID');
   });
 });

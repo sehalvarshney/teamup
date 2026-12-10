@@ -1,13 +1,40 @@
 import crypto from 'crypto';
+import { z } from 'zod';
 import { env } from '../config/env.js';
+import { User } from '../models/User.js';
 import {
   exchangeGithubCode,
   exchangeGoogleCode,
   findOrCreateOAuthUser
 } from '../services/oauth.service.js';
+import { AppError } from '../utils/AppError.js';
+import { sendSuccess } from '../utils/apiResponse.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 import { setAuthCookie, signToken } from '../utils/authHelpers.js';
+import { sanitizeUser } from '../utils/privacy.js';
 
 const OAUTH_STATE_COOKIE = 'teamup_oauth_state';
+const EXCHANGE_TTL_MS = 60 * 1000;
+const oauthExchangeStore = new Map();
+
+export const exchangeOAuthSchema = z.object({
+  code: z.string().trim().min(16, 'Invalid OAuth code').max(128)
+});
+
+export function createOAuthExchangeCode(userId) {
+  const now = Date.now();
+  for (const [key, entry] of oauthExchangeStore.entries()) {
+    if (entry.expiresAt <= now) {
+      oauthExchangeStore.delete(key);
+    }
+  }
+  const code = crypto.randomBytes(24).toString('hex');
+  oauthExchangeStore.set(code, {
+    userId: String(userId),
+    expiresAt: now + EXCHANGE_TTL_MS
+  });
+  return code;
+}
 
 function safeEqual(a = '', b = '') {
   const bufA = Buffer.from(String(a));
@@ -35,7 +62,7 @@ function setStateCookie(res, { role, mode }) {
 
   res.cookie(OAUTH_STATE_COOKIE, payload, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
     secure: env.nodeEnv === 'production',
     maxAge: 10 * 60 * 1000
   });
@@ -47,7 +74,7 @@ function verifyAndClearState(req, res) {
   const rawCookie = req.cookies?.[OAUTH_STATE_COOKIE];
   res.clearCookie(OAUTH_STATE_COOKIE, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
     secure: env.nodeEnv === 'production'
   });
 
@@ -103,7 +130,8 @@ export async function googleCallback(req, res) {
     const { user } = await findOrCreateOAuthUser({ ...profile, role });
     const token = signToken(user);
     setAuthCookie(res, token);
-    return res.redirect(`${env.clientUrl}/auth/callback`);
+    const exchangeCode = createOAuthExchangeCode(user._id);
+    return res.redirect(`${env.clientUrl}/auth/callback?code=${encodeURIComponent(exchangeCode)}`);
   } catch (err) {
     const code = err?.code === 'USER_BANNED' ? 'user_banned' : 'oauth_failed';
     return redirectWithError(res, mode, code);
@@ -144,9 +172,40 @@ export async function githubCallback(req, res) {
     const { user } = await findOrCreateOAuthUser({ ...profile, role });
     const token = signToken(user);
     setAuthCookie(res, token);
-    return res.redirect(`${env.clientUrl}/auth/callback`);
+    const exchangeCode = createOAuthExchangeCode(user._id);
+    return res.redirect(`${env.clientUrl}/auth/callback?code=${encodeURIComponent(exchangeCode)}`);
   } catch (err) {
     const code = err?.code === 'USER_BANNED' ? 'user_banned' : 'oauth_failed';
     return redirectWithError(res, mode, code);
   }
 }
+
+export const exchangeOAuthSession = asyncHandler(async (req, res) => {
+  const { code } = req.body;
+  const entry = oauthExchangeStore.get(code);
+  oauthExchangeStore.delete(code);
+
+  if (!entry || entry.expiresAt <= Date.now()) {
+    throw new AppError(401, 'OAUTH_CODE_INVALID', 'OAuth exchange code is invalid or expired');
+  }
+
+  const user = await User.findById(entry.userId);
+  if (!user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'User account no longer exists');
+  }
+  if (user.isBanned) {
+    throw new AppError(403, 'USER_BANNED', user.banReason || 'Your account has been suspended');
+  }
+
+  const token = signToken(user);
+  setAuthCookie(res, token);
+
+  return sendSuccess(
+    res,
+    {
+      user: sanitizeUser(user, { includeContactLinks: true, includeAuthMeta: true }),
+      token
+    },
+    'OAuth session established'
+  );
+});

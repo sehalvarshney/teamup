@@ -63,6 +63,15 @@ export function AuthProvider({ children }) {
     return data.data.user;
   }, []);
 
+  const exchangeOAuthCode = useCallback(async (code) => {
+    const { data } = await api.post('/auth/oauth/exchange', { code });
+    if (data.data.token) {
+      setAuthToken(data.data.token);
+    }
+    setUser(data.data.user);
+    return data.data.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -88,6 +97,7 @@ export function AuthProvider({ children }) {
         oauthProviders,
         login,
         register,
+        exchangeOAuthCode,
         logout,
         refreshUser,
         updateUserState
